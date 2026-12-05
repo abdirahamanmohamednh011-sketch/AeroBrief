@@ -14,8 +14,16 @@ Serve this directory over HTTP (ES modules and `fetch()` do not work from a
 - Flight setup for the bundled commercial and regional aircraft profiles.
 - Airport lookup from the bundled sample, enhanced by the mwgg/Airports dataset.
 - Great-circle route estimates, interpolated user fixes, fuel/weight planning,
-  METAR/TAF requests, and a Leaflet/CARTO route map.
+  METAR requests, and a Leaflet route map.
 - Downloadable Garmin XML `.fpl` route.
+- Optional Infinite Flight Live API server, airport, and ATIS lookups. Add an
+  API key in Dispatch Preferences to enable live data; it is saved in this
+  browser's local storage. Without a key, AeroBrief clearly labels simulated
+  ATIS and remains usable.
+- Two-page AeroBrief OFP PDF with dispatch release, ATIS, navigation log, and
+  the route-map image.
+- Briefing actions for editing the dispatch, downloading the PDF and `.fpl`,
+  copying IF ATC remarks, and viewing indicative takeoff/landing performance.
 
 Aircraft figures are representative planning estimates, not certified
 performance data. Weather and global airport lookups require an internet

@@ -1,8 +1,11 @@
 import { generateOFP, interpolatePoint } from './engine/calculator.js';
 import { buildFPL } from './engine/fplExport.js';
+import { getFlightLiveData } from './engine/ifApi.js';
+import { downloadOFP } from './engine/ofpPdf.js';
 
 const $ = id => document.getElementById(id);
 const KG_PER_LB = 0.45359237;
+const API_KEY_STORAGE = 'aerobrief.if.liveApiKey';
 const localAirports = {};
 let aircraftData = {};
 let airportData = localAirports;
@@ -312,9 +315,19 @@ function renderDispatch(dispatch) {
       <tbody>${ofp.legs.map(leg => `<tr><td>${escapeHTML(leg.waypoint.code)}</td><td>FL${cruiseFL}</td><td>${leg.waypoint.lat.toFixed(3)} / ${leg.waypoint.lon.toFixed(3)}</td><td>${leg.distance}</td><td>${leg.eteMinutes} MIN</td><td>${formatWeightFuel(leg.remainingFuel)}</td></tr>`).join('')}</tbody></table></div>
     </section>` : '';
   const weather = dispatch.weather?.length ? dispatch.weather : [];
+  const liveAtis = dispatch.liveData?.airports || [];
+  const modeLabel = dispatch.liveData?.mode === 'live' ? 'LIVE API CONNECTED' : dispatch.liveData?.mode === 'mixed' ? 'LIVE / SIMULATED FALLBACK' : 'SIMULATED DATA';
+  const toolbar = `<div class="brief-actions" role="toolbar" aria-label="Flight briefing actions">
+    <button class="brief-action" type="button" data-brief-action="edit">⚙ Edit Flight</button>
+    <button class="brief-action" type="button" data-brief-action="pdf">📄 View PDF</button>
+    <button class="brief-action" type="button" data-brief-action="prefile">☁ Prefile</button>
+    <button class="brief-action" type="button" data-brief-action="takeoff">🛫 Takeoff</button>
+    <button class="brief-action" type="button" data-brief-action="landing">🛬 Landing</button>
+  </div>
+  <div class="api-banner live-data-banner">SIMULATED FLIGHT ONLY — INFINITE FLIGHT LIVE DATA <span class="float-right">${escapeHTML(modeLabel)} · ${escapeHTML(dispatch.liveData?.server || dispatch.serverName)}</span></div>`;
 
   $('drawerStatus').textContent = `${flightId} · ${routeLabel}`;
-  $('output').innerHTML = `
+  $('output').innerHTML = `${toolbar}
     <div class="brief-head">
       <div><div class="brief-kicker">OPERATIONAL FLIGHT PLAN · AEROBRIEF</div><div class="brief-flight">${escapeHTML(flightId)}</div>
         <div class="brief-route">${escapeHTML(dispatch.callsign)} · ${escapeHTML(aircraft.name)} · ${escapeHTML(routeLabel)}</div></div>
@@ -348,7 +361,14 @@ function renderDispatch(dispatch) {
       <div class="brief-section-title"><span>LIVE DEPARTURE / ARRIVAL / ALTERNATE METARS</span><span>${$('prefMetars').checked ? 'AVIATIONWEATHER.GOV' : 'DISABLED'}</span></div>
       <div class="weather-grid">${weather.map(item => `<div class="weather-card"><div class="weather-title">${escapeHTML(item.code)} · ${escapeHTML(item.label)}</div><div class="weather-text">${escapeHTML(item.metar)}</div></div>`).join('')}</div>
     </section>
+    <section class="brief-section">
+      <div class="brief-section-title"><span>INFINITE FLIGHT ATIS</span><span>${escapeHTML(dispatch.liveData?.server || dispatch.serverName)}</span></div>
+      <div class="weather-grid">${liveAtis.map(item => `<div class="weather-card"><div class="weather-title">${escapeHTML(item.code)} · ${item.source === 'live' ? 'LIVE IF ATIS' : 'SIMULATED IF ATIS'}</div><div class="weather-text">${escapeHTML(item.info?.name || item.info?.airportName || item.code)}<br>${escapeHTML(item.atis)}</div></div>`).join('')}</div>
+    </section>
     <p class="brief-disclaimer">Dispatch figures are representative planning estimates, not certified performance data. Verify aircraft limits, fuel and weather before flight.</p>`;
+  $('output').querySelectorAll('[data-brief-action]').forEach(button => button.addEventListener('click', () => {
+    handleBriefingAction(button.dataset.briefAction);
+  }));
 }
 
 function openDrawer(open = true) {
@@ -379,9 +399,16 @@ async function generateDispatch(event) {
   button.textContent = 'BUILDING OFP…';
   try {
     const shell = { ...input, callsign: $('callsign').value, aircraft, routePoints, cruiseFL, ofp, flightId };
-    const weather = await fetchWeather(shell);
+    const apiKey = $('ifApiKey').value.trim();
+    saveApiKey(apiKey);
+    const server = $('ifServer').value;
+    const [weather, liveData] = await Promise.all([
+      fetchWeather(shell),
+      getFlightLiveData({ server, apiKey, departure: input.departure, arrival: input.arrival })
+    ]);
+    const serverName = liveData.server;
     lastDispatch = {
-      ...shell, weather,
+      ...shell, weather, liveData, serverName,
       fpl: buildFPL(input.departure, routePoints, input.arrival, input.alternate)
     };
     renderMap(lastDispatch);
@@ -402,7 +429,120 @@ function downloadFPL() {
   anchor.href = url;
   anchor.download = `${lastDispatch.departure.code}-${lastDispatch.arrival.code}.fpl`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function saveApiKey(value) {
+  try {
+    if (value) localStorage.setItem(API_KEY_STORAGE, value);
+    else localStorage.removeItem(API_KEY_STORAGE);
+  } catch (error) {
+    console.warn('Could not save the Infinite Flight API key in local storage.', error);
+    showToast('API key could not be saved in this browser.');
+  }
+}
+
+function editFlight() {
+  openDrawer(false);
+  $('dispatchForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('airline').focus({ preventScroll: true });
+}
+
+async function prefileFlight() {
+  if (!lastDispatch) return;
+  downloadFPL();
+  const route = [lastDispatch.departure.code, ...lastDispatch.routePoints.map(point => point.code), lastDispatch.arrival.code].join(' ');
+  const remarks = `IF ATC FLIGHT PLAN ${lastDispatch.flightId} ${lastDispatch.aircraft.name} ${lastDispatch.departure.code}-${lastDispatch.arrival.code} ROUTE ${route} FL${lastDispatch.cruiseFL} FUEL ${lastDispatch.ofp.fuelPct}% PAYLOAD ${lastDispatch.ofp.payloadPct}%`;
+  try {
+    await navigator.clipboard.writeText(remarks);
+    showToast('Infinite Flight .FPL downloaded; ATC flight plan remarks copied.');
+  } catch (error) {
+    const temporary = document.createElement('textarea');
+    temporary.value = remarks;
+    temporary.setAttribute('readonly', '');
+    temporary.style.position = 'fixed';
+    temporary.style.opacity = '0';
+    document.body.append(temporary);
+    temporary.select();
+    const copied = document.execCommand('copy');
+    temporary.remove();
+    if (copied) showToast('Infinite Flight .FPL downloaded; ATC flight plan remarks copied.');
+    else {
+      console.warn('Clipboard access was denied for the IF flight plan remarks.', error);
+      showToast('The .FPL was downloaded, but remarks could not be copied. Check clipboard permissions.');
+    }
+  }
+}
+
+async function viewPdf() {
+  if (!lastDispatch) return;
+  const button = $('output').querySelector('[data-brief-action="pdf"]');
+  if (button) button.disabled = true;
+  try {
+    await downloadOFP(lastDispatch, $('map'), usePounds, map);
+    showToast('AeroBrief OFP PDF downloaded.');
+  } catch (error) {
+    console.error('Could not generate the AeroBrief PDF.', error);
+    showToast(error.message || 'PDF generation failed.');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function showPerformance(kind) {
+  if (!lastDispatch) return;
+  const { ofp, aircraft } = lastDispatch;
+  const isTakeoff = kind === 'takeoff';
+  $('performanceTitle').textContent = isTakeoff ? 'TAKEOFF PERFORMANCE' : 'LANDING PERFORMANCE';
+  let metrics;
+  if (isTakeoff) {
+    const loadFactor = Math.sqrt(Math.min(1, ofp.takeoffWeight / aircraft.mtow));
+    const v1 = Math.round(Math.max(90, aircraft.tas * .49 * loadFactor));
+    const vr = Math.round(Math.max(v1 + 3, aircraft.tas * .51 * loadFactor));
+    const v2 = Math.round(Math.max(vr + 5, aircraft.tas * .54 * loadFactor));
+    const flaps = ofp.takeoffWeight / aircraft.mtow > .85 ? 'FLAPS 1' : 'FLAPS 2';
+    metrics = [
+      ['TAKEOFF WEIGHT', `${weight(ofp.takeoffWeight)} ${unit()}`],
+      ['FLAP SETTING', flaps],
+      ['V1', `${v1} KT`], ['VR', `${vr} KT`], ['V2', `${v2} KT`],
+      ['IF FUEL SLIDER', `${ofp.fuelPct}%`], ['IF PAYLOAD SLIDER', `${ofp.payloadPct}%`]
+    ];
+  } else {
+    const margin = aircraft.mlw - ofp.landingWeight;
+    const loadFactor = Math.sqrt(Math.max(.1, Math.min(1, ofp.landingWeight / aircraft.mlw)));
+    const vref = Math.round(Math.max(80, aircraft.tas * .43 * loadFactor));
+    const arrivalAtis = lastDispatch.liveData.airports.find(item => item.code === lastDispatch.arrival.code);
+    metrics = [
+      ['ESTIMATED LANDING WEIGHT', `${weight(ofp.landingWeight)} ${unit()}`],
+      ['MLW MARGIN', `${weight(margin)} ${unit()} ${margin < 0 ? 'OVER' : 'BELOW'}`],
+      ['VREF', `${vref} KT`],
+      ['ARRIVAL ATIS', arrivalAtis?.atis || 'SIMULATED ATIS UNAVAILABLE']
+    ];
+  }
+  $('performanceBody').innerHTML = `<div class="performance-grid">${metrics.map(([label, value]) => `<div class="performance-metric"><div class="brief-label">${escapeHTML(label)}</div><div class="performance-value">${escapeHTML(value)}</div></div>`).join('')}</div>
+    <p class="brief-disclaimer">Indicative simulator planning speeds only. Verify against the selected aircraft and conditions in Infinite Flight.</p>`;
+  $('performanceModal').classList.add('open');
+  $('performanceClose').focus();
+}
+
+function closePerformance() {
+  $('performanceModal').classList.remove('open');
+}
+
+function showToast(message) {
+  const toast = $('toast');
+  toast.textContent = message;
+  toast.classList.add('visible');
+  window.clearTimeout(showToast.timeout);
+  showToast.timeout = window.setTimeout(() => toast.classList.remove('visible'), 4200);
+}
+
+function handleBriefingAction(action) {
+  if (action === 'edit') editFlight();
+  if (action === 'pdf') viewPdf();
+  if (action === 'prefile') prefileFlight();
+  if (action === 'takeoff') showPerformance('takeoff');
+  if (action === 'landing') showPerformance('landing');
 }
 
 async function toggleLiveWeather() {
@@ -429,6 +569,7 @@ function resetDispatch() {
   $('prefEtops').checked = false;
   $('prefStepClimbs').checked = false;
   $('prefMetars').checked = true;
+  $('ifServer').value = 'expert';
   updateCallsign();
   updateAircraftSpecs();
   updateAirportNames();
@@ -438,6 +579,7 @@ function resetDispatch() {
   $('drawerStatus').textContent = 'AWAITING DISPATCH';
   $('output').innerHTML = '<div class="briefing-empty"><strong>Dispatch briefing not generated</strong><span>Generate an OFP to populate performance, fuel, navigation and weather data.</span></div>';
   lastDispatch = null;
+  closePerformance();
   routeLayer.clearLayers();
   alternateLayer.clearLayers();
   waypointLayer.clearLayers();
@@ -471,6 +613,12 @@ async function init() {
   setAircraftOptions();
   $('airline').addEventListener('input', updateCallsign);
   $('flightNumber').addEventListener('input', updateCallsign);
+  try {
+    $('ifApiKey').value = localStorage.getItem(API_KEY_STORAGE) || '';
+  } catch (error) {
+    console.warn('Could not read the Infinite Flight API key from local storage.', error);
+  }
+  $('ifApiKey').addEventListener('change', () => saveApiKey($('ifApiKey').value.trim()));
   ['dep', 'arr', 'alt', 'route'].forEach(id => $(id).addEventListener('input', () => {
     updateAirportNames();
     updatePreview();
@@ -495,6 +643,13 @@ async function init() {
   $('prefEtops').addEventListener('change', () => { if (lastDispatch) renderDispatch(lastDispatch); });
   $('prefStepClimbs').addEventListener('change', () => { if (lastDispatch) renderDispatch(lastDispatch); });
   $('prefMetars').addEventListener('change', toggleLiveWeather);
+  $('performanceClose').addEventListener('click', closePerformance);
+  $('performanceModal').addEventListener('click', event => {
+    if (event.target === $('performanceModal')) closePerformance();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closePerformance();
+  });
   $('dispatchForm').addEventListener('submit', generateDispatch);
   $('generateTopBtn').addEventListener('click', generateDispatch);
   $('downloadBtn').addEventListener('click', downloadFPL);
