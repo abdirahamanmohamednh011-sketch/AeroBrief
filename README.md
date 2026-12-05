@@ -16,12 +16,14 @@ Serve this directory over HTTP (ES modules and `fetch()` do not work from a
 - Great-circle route estimates, interpolated user fixes, fuel/weight planning,
   METAR requests, and a Leaflet route map.
 - Downloadable Garmin XML `.fpl` route.
-- Optional Infinite Flight Live API server, airport, and ATIS lookups. Add an
-  API key to the ignored `src/config.js` file (`export const IF_API_KEY = "…";`)
-  to enable live data. Without a key, AeroBrief clearly labels simulated ATIS
-  and remains usable.
-- Two-page AeroBrief OFP PDF with dispatch release, ATIS, navigation log, and
-  the route-map image.
+- Infinite Flight Live API v3 server sessions, departure/arrival ATIS, and
+  active session NOTAMs. Add an API key to the ignored `src/config.js` file
+  (`export const IF_API_KEY = "…";`) to enable live data. Without a key,
+  AeroBrief clearly labels simulated ATIS and remains usable.
+- Optional callsign-based live aircraft tracking with 15-second position
+  updates, route distance remaining, and a top-of-descent alert.
+- Two-page AeroBrief OFP PDF with dispatch release, ATIS, session NOTAMs,
+  navigation log, and the route-map image.
 - Briefing actions for editing the dispatch, downloading the PDF and `.fpl`,
   copying IF ATC remarks, and viewing indicative takeoff/landing performance.
 

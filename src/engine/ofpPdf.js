@@ -135,7 +135,7 @@ function drawNavlog(doc, dispatch, usePounds) {
 
 function drawAtisBlock(doc, title, item, x, y, width) {
   doc.setFillColor(248, 250, 251);
-  doc.roundedRect(x, y, width, 126, 4, 4, 'F');
+  doc.roundedRect(x, y, width, 88, 4, 4, 'F');
   doc.setFont('courier', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(...AMBER);
@@ -150,9 +150,34 @@ function drawAtisBlock(doc, title, item, x, y, width) {
   const maxTextWidth = width - 18;
   doc.setFontSize(7);
   const lines = fitText(doc, text, maxTextWidth);
-  const fontSize = Math.max(4.8, Math.min(7, 86 / (Math.max(lines.length, 1) * 1.25)));
+  const fontSize = Math.max(4.2, Math.min(7, 52 / (Math.max(lines.length, 1) * 1.25)));
   doc.setFontSize(fontSize);
   doc.text(lines, x + 9, y + 29, { lineHeightFactor: 1.25 });
+}
+
+function drawNotamBlock(doc, dispatch, x, y, width, height) {
+  const notams = dispatch.liveData?.notams || [];
+  const status = dispatch.liveData?.notamsStatus;
+  const content = status === 'unavailable'
+    ? `SESSION NOTAMS UNAVAILABLE${dispatch.liveData?.notamsError ? `: ${dispatch.liveData.notamsError}` : ''}`
+    : status === 'simulated'
+      ? 'SESSION NOTAMS REQUIRE A LIVE INFINITE FLIGHT API SESSION.'
+    : notams.length
+      ? notams.map(notam => `${notam.airport} · ${notam.text}`).join('\n')
+      : 'No active session NOTAMs affect the departure, arrival or alternate airports.';
+  doc.setFillColor(248, 250, 251);
+  doc.roundedRect(x, y, width, height, 4, 4, 'F');
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...AMBER);
+  doc.text('ACTIVE INFINITE FLIGHT SESSION NOTAMS', x + 9, y + 13);
+  doc.setFont('courier', 'normal');
+  doc.setTextColor(...INK);
+  const lines = fitText(doc, content, width - 18);
+  const availableHeight = height - 29;
+  const fontSize = Math.max(3.2, Math.min(6.2, availableHeight / (Math.max(lines.length, 1) * 1.2)));
+  doc.setFontSize(fontSize);
+  doc.text(lines, x + 9, y + 25, { lineHeightFactor: 1.2 });
 }
 
 function drawFooter(doc, pageNumber, totalPages) {
@@ -295,6 +320,7 @@ export async function downloadOFP(dispatch, mapElement, usePounds = false, leafl
   const arrivalAtis = dispatch.liveData?.airports.find(item => item.code === dispatch.arrival.code);
   drawAtisBlock(doc, `DEPARTURE · ${dispatch.departure.code}`, departureAtis, MARGIN, atisStart, atisWidth);
   drawAtisBlock(doc, `ARRIVAL · ${dispatch.arrival.code}`, arrivalAtis, MARGIN + atisWidth + 12, atisStart, atisWidth);
+  drawNotamBlock(doc, dispatch, MARGIN, 501, PAGE_WIDTH - MARGIN * 2, 61);
   drawFooter(doc, 1, 2);
 
   doc.addPage('a4', 'landscape');
