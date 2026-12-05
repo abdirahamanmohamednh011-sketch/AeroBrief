@@ -38,12 +38,19 @@ function initMap() {
 }
 
 function setMapTiles() {
-  if (tileLayer) map.removeLayer(tileLayer);
-  const style = document.documentElement.dataset.theme === 'light' ? 'light_all' : 'dark_all';
-  tileLayer = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
+  const lightTheme = document.documentElement.dataset.theme === 'light';
+  const url = lightTheme
+    ? 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+    : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+  const nextTileLayer = L.tileLayer(url, {
+    attribution: lightTheme
+      ? '&copy; OpenStreetMap contributors'
+      : 'Tiles &copy; Esri',
+    maxNativeZoom: lightTheme ? 19 : 16,
     maxZoom: 19
   }).addTo(map);
+  if (tileLayer) map.removeLayer(tileLayer);
+  tileLayer = nextTileLayer;
 }
 
 function normalizeAirport(code, airport) {
