@@ -1,0 +1,6 @@
+{
+  "A320": { "name": "Airbus A320-200", "oew": 42600, "mtow": 78000, "maxFuel": 19000, "maxPayload": 20000, "tas": 450, "burn": 2400, "taxi": 200 },
+  "B738": { "name": "Boeing 737-800", "oew": 41413, "mtow": 79015, "maxFuel": 20894, "maxPayload": 20300, "tas": 455, "burn": 2550, "taxi": 200 },
+  "A359": { "name": "Airbus A350-900", "oew": 115700, "mtow": 280000, "maxFuel": 110500, "maxPayload": 53300, "tas": 488, "burn": 5800, "taxi": 450 },
+  "B77W": { "name": "Boeing 777-300ER", "oew": 167829, "mtow": 351533, "maxFuel": 145538, "maxPayload": 69850, "tas": 490, "burn": 7500, "taxi": 500 }
+}

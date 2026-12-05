@@ -1,0 +1,8 @@
+{
+  "EGLL": { "name": "London Heathrow", "lat": 51.4700, "lon": -0.4543 },
+  "KJFK": { "name": "New York JFK", "lat": 40.6413, "lon": -73.7781 },
+  "OMDB": { "name": "Dubai Intl", "lat": 25.2532, "lon": 55.3657 },
+  "KLAX": { "name": "Los Angeles Intl", "lat": 33.9416, "lon": -118.4085 },
+  "EHAM": { "name": "Amsterdam Schiphol", "lat": 52.3105, "lon": 4.7683 },
+  "RJTT": { "name": "Tokyo Haneda", "lat": 35.5494, "lon": 139.7798 }
+}

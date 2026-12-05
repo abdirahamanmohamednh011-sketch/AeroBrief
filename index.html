@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><title>IF Dispatch</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; max-width: 720px; margin: 40px auto; padding: 20px; }
+    .card { background: #1e293b; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
+    input, select, button { padding: 10px; margin: 6px 0; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #fff; }
+    button { background: #2563eb; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <h1>✈️ Infinite Flight Dispatch</h1>
+  <div class="card">
+    <label>Aircraft: <select id="aircraft"></select></label><br>
+    <label>Departure ICAO: <input id="dep" value="EGLL" maxlength="4"></label>
+    <label>Arrival ICAO: <input id="arr" value="KJFK" maxlength="4"></label><br>
+    <label>Payload %: <input id="payload" type="number" value="80" min="0" max="100"></label><br>
+    <button id="dispatchBtn">Generate Briefing</button>
+    <button id="downloadBtn" style="display:none; background:#16a34a;">Download .fpl</button>
+  </div>
+  <div id="output" class="card">Enter flight details above and click Generate Briefing.</div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
