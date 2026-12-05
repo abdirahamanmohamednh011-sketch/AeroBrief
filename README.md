@@ -17,9 +17,9 @@ Serve this directory over HTTP (ES modules and `fetch()` do not work from a
   METAR requests, and a Leaflet route map.
 - Downloadable Garmin XML `.fpl` route.
 - Optional Infinite Flight Live API server, airport, and ATIS lookups. Add an
-  API key in Dispatch Preferences to enable live data; it is saved in this
-  browser's local storage. Without a key, AeroBrief clearly labels simulated
-  ATIS and remains usable.
+  API key to the ignored `src/config.js` file (`export const IF_API_KEY = "…";`)
+  to enable live data. Without a key, AeroBrief clearly labels simulated ATIS
+  and remains usable.
 - Two-page AeroBrief OFP PDF with dispatch release, ATIS, navigation log, and
   the route-map image.
 - Briefing actions for editing the dispatch, downloading the PDF and `.fpl`,

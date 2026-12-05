@@ -1,3 +1,5 @@
+import { IF_API_KEY } from '../config.js';
+
 const API_ROOT = 'https://api.infiniteflight.com/public/v3';
 const SERVER_NAMES = {
   expert: 'Expert Server',
@@ -5,14 +7,14 @@ const SERVER_NAMES = {
   casual: 'Casual Server'
 };
 
-function apiUrl(path, apiKey) {
+function apiUrl(path) {
   const url = new URL(`${API_ROOT}${path}`);
-  url.searchParams.set('apikey', apiKey);
+  url.searchParams.set('apikey', IF_API_KEY);
   return url;
 }
 
-async function request(path, apiKey) {
-  const response = await fetch(apiUrl(path, apiKey));
+async function request(path) {
+  const response = await fetch(apiUrl(path));
   if (!response.ok) throw new Error(`Infinite Flight API returned ${response.status}.`);
   const payload = await response.json();
   if (payload?.errorCode && payload.errorCode !== 0 && payload.errorCode !== '0') {
@@ -31,25 +33,25 @@ function sessionName(session) {
   return String(session.name || session.sessionName || session.serverName || session.server || '');
 }
 
-export async function fetchSessions(apiKey) {
-  const result = await request('/sessions', apiKey);
+export async function fetchSessions() {
+  const result = await request('/sessions');
   return asList(result);
 }
 
-export async function resolveSession(server, apiKey) {
-  const sessions = await fetchSessions(apiKey);
+export async function resolveSession(server) {
+  const sessions = await fetchSessions();
   const match = sessions.find(item => sessionName(item).toLowerCase().includes(server.toLowerCase()));
   const sessionId = match?.sessionId || match?.id;
   if (!sessionId) throw new Error(`${server} is not available in the active session list.`);
   return { ...match, sessionId, name: sessionName(match) || server };
 }
 
-export async function fetchAirportInfo(airportIcao, apiKey) {
-  return request(`/airport/${encodeURIComponent(airportIcao)}`, apiKey);
+export async function fetchAirportInfo(airportIcao) {
+  return request(`/airport/${encodeURIComponent(airportIcao)}`);
 }
 
-export async function fetchAirportAtis(sessionId, airportIcao, apiKey) {
-  return request(`/sessions/${encodeURIComponent(sessionId)}/airport/${encodeURIComponent(airportIcao)}/atis`, apiKey);
+export async function fetchAirportAtis(sessionId, airportIcao) {
+  return request(`/sessions/${encodeURIComponent(sessionId)}/airport/${encodeURIComponent(airportIcao)}/atis`);
 }
 
 function stableNumber(text, max) {
@@ -75,9 +77,9 @@ function readAtis(value) {
   return '';
 }
 
-export async function getFlightLiveData({ server, apiKey, departure, arrival }) {
+export async function getFlightLiveData({ server, departure, arrival }) {
   const airports = [departure, arrival];
-  if (!apiKey) {
+  if (!IF_API_KEY) {
     return {
       mode: 'simulated',
       server: SERVER_NAMES[server] || server,
@@ -92,11 +94,11 @@ export async function getFlightLiveData({ server, apiKey, departure, arrival }) 
   }
 
   const [sessionResult, ...infoResults] = await Promise.all([
-    resolveSession(SERVER_NAMES[server] || server, apiKey).then(
+    resolveSession(SERVER_NAMES[server] || server).then(
       value => ({ status: 'fulfilled', value }),
       reason => ({ status: 'rejected', reason })
     ),
-    ...airports.map(airport => fetchAirportInfo(airport.code, apiKey).then(
+    ...airports.map(airport => fetchAirportInfo(airport.code).then(
       value => ({ status: 'fulfilled', value }),
       reason => ({ status: 'rejected', reason })
     ))
@@ -127,7 +129,7 @@ export async function getFlightLiveData({ server, apiKey, departure, arrival }) 
   const session = sessionResult.value;
   const results = await Promise.all(airports.map(async (airport, index) => {
     try {
-      const atisResult = await fetchAirportAtis(session.sessionId, airport.code, apiKey);
+      const atisResult = await fetchAirportAtis(session.sessionId, airport.code);
       const liveAtis = readAtis(atisResult);
       return {
         code: airport.code,

@@ -5,7 +5,6 @@ import { downloadOFP } from './engine/ofpPdf.js';
 
 const $ = id => document.getElementById(id);
 const KG_PER_LB = 0.45359237;
-const API_KEY_STORAGE = 'aerobrief.if.liveApiKey';
 const localAirports = {};
 let aircraftData = {};
 let airportData = localAirports;
@@ -399,12 +398,10 @@ async function generateDispatch(event) {
   button.textContent = 'BUILDING OFP…';
   try {
     const shell = { ...input, callsign: $('callsign').value, aircraft, routePoints, cruiseFL, ofp, flightId };
-    const apiKey = $('ifApiKey').value.trim();
-    saveApiKey(apiKey);
     const server = $('ifServer').value;
     const [weather, liveData] = await Promise.all([
       fetchWeather(shell),
-      getFlightLiveData({ server, apiKey, departure: input.departure, arrival: input.arrival })
+      getFlightLiveData({ server, departure: input.departure, arrival: input.arrival })
     ]);
     const serverName = liveData.server;
     lastDispatch = {
@@ -430,16 +427,6 @@ function downloadFPL() {
   anchor.download = `${lastDispatch.departure.code}-${lastDispatch.arrival.code}.fpl`;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function saveApiKey(value) {
-  try {
-    if (value) localStorage.setItem(API_KEY_STORAGE, value);
-    else localStorage.removeItem(API_KEY_STORAGE);
-  } catch (error) {
-    console.warn('Could not save the Infinite Flight API key in local storage.', error);
-    showToast('API key could not be saved in this browser.');
-  }
 }
 
 function editFlight() {
@@ -613,12 +600,6 @@ async function init() {
   setAircraftOptions();
   $('airline').addEventListener('input', updateCallsign);
   $('flightNumber').addEventListener('input', updateCallsign);
-  try {
-    $('ifApiKey').value = localStorage.getItem(API_KEY_STORAGE) || '';
-  } catch (error) {
-    console.warn('Could not read the Infinite Flight API key from local storage.', error);
-  }
-  $('ifApiKey').addEventListener('change', () => saveApiKey($('ifApiKey').value.trim()));
   ['dep', 'arr', 'alt', 'route'].forEach(id => $(id).addEventListener('input', () => {
     updateAirportNames();
     updatePreview();
