@@ -1,5 +1,7 @@
 {
+  "HAAB": { "name": "Addis Ababa Bole Intl", "lat": 8.9779, "lon": 38.7993 },
   "EGLL": { "name": "London Heathrow", "lat": 51.4700, "lon": -0.4543 },
+  "EGCC": { "name": "Manchester Airport", "lat": 53.3537, "lon": -2.2750 },
   "KJFK": { "name": "New York JFK", "lat": 40.6413, "lon": -73.7781 },
   "KBOS": { "name": "Boston Logan Intl", "lat": 42.3656, "lon": -71.0096 },
   "OMDB": { "name": "Dubai Intl", "lat": 25.2532, "lon": 55.3657 },

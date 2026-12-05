@@ -44,7 +44,10 @@ export function generateOFP(aircraft, departure, arrival, payloadPct, options = 
     : 0;
   const alternateFuel = Math.ceil(alternateDistance / aircraft.tas * aircraft.burn);
   const finalReserve = Math.ceil(aircraft.burn * 0.75);
-  const taxi = aircraft.taxi;
+  const taxiMinutes = Number(options.taxiMinutes);
+  const taxi = Number.isFinite(taxiMinutes)
+    ? Math.ceil(aircraft.burn * Math.max(0, taxiMinutes) / 60)
+    : aircraft.taxi;
   const extra = Math.ceil(aircraft.burn * (Number(options.extraFuelMinutes) || 0) / 60);
   const block = trip + contingency + alternateFuel + finalReserve + taxi + extra;
   const payload = Math.round(aircraft.maxPayload * payloadPct / 100);

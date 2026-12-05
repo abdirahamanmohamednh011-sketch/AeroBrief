@@ -8,7 +8,7 @@ let aircraftData = {};
 let airportData = localAirports;
 let usePounds = false;
 let lastDispatch = null;
-let map, routeLayer;
+let map, tileLayer, routeLayer, alternateLayer, waypointLayer;
 
 function escapeHTML(value) {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -31,11 +31,19 @@ function formatTime(hours) {
 
 function initMap() {
   map = L.map('map', { zoomControl: true, scrollWheelZoom: false }).setView([35, -20], 2);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  setMapTiles();
+  routeLayer = L.layerGroup().addTo(map);
+  alternateLayer = L.layerGroup().addTo(map);
+  waypointLayer = L.layerGroup().addTo(map);
+}
+
+function setMapTiles() {
+  if (tileLayer) map.removeLayer(tileLayer);
+  const style = document.documentElement.dataset.theme === 'light' ? 'light_all' : 'dark_all';
+  tileLayer = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, {
     attribution: '&copy; OpenStreetMap &copy; CARTO',
     maxZoom: 19
   }).addTo(map);
-  routeLayer = L.layerGroup().addTo(map);
 }
 
 function normalizeAirport(code, airport) {
@@ -54,7 +62,7 @@ async function loadAirportData() {
   }
   airportData = localAirports;
   updateAirportSuggestions();
-  updateAirportStatus();
+  updateAirportNames();
 
   try {
     const response = await fetch('https://raw.githubusercontent.com/mwgg/Airports/master/airports.json');
@@ -63,19 +71,21 @@ async function loadAirportData() {
     for (const [key, airport] of Object.entries(globalAirports)) {
       const code = airport.icao || (key.length === 4 ? key : '');
       const normalized = normalizeAirport(code, airport);
-      if (normalized && code.length === 4) airportData[code] = normalized;
+      if (normalized && normalized.code.length === 4) airportData[normalized.code] = normalized;
     }
     updateAirportSuggestions();
-    updateAirportStatus();
+    updateAirportNames();
+    updatePreview();
+    if (lastDispatch) renderMap(lastDispatch);
   } catch (error) {
     console.warn('Global airport data unavailable; using bundled airports.', error);
-    $('airportStatus').textContent = 'Global airport list unavailable — using bundled airport data.';
+    $('airportStatus').textContent = 'BUNDLED DATA';
   }
 }
 
 function updateAirportSuggestions() {
   $('airportSuggestions').innerHTML = Object.values(airportData)
-    .slice(0, 1000)
+    .slice(0, 1200)
     .map(airport => `<option value="${escapeHTML(airport.code)}">${escapeHTML(airport.name)}</option>`)
     .join('');
 }
@@ -86,21 +96,25 @@ function airportFromInput(id) {
   return airportData[code] || null;
 }
 
-function updateAirportStatus() {
-  const codes = ['dep', 'arr', 'alt'];
-  const entries = codes.map(id => {
-    const code = $(id).value.trim().toUpperCase();
-    return [id, code, code ? airportData[code] : null];
-  });
-  const missing = entries.filter(([, code, airport]) => code && !airport);
-  const resolved = entries.filter(([, , airport]) => airport);
-  if (missing.length) {
-    $('airportStatus').textContent = `Unknown ICAO: ${missing.map(([, code]) => code).join(', ')}`;
-    $('airportStatus').className = '-mt-2 text-[10px] text-amber-300';
-  } else if (resolved.length) {
-    $('airportStatus').textContent = entries.map(([, code, airport]) => airport ? `${code}: ${airport.name}` : '').filter(Boolean).join(' · ');
-    $('airportStatus').className = '-mt-2 truncate text-[10px] text-emerald-300/80';
+function updateAirportNames() {
+  for (const [inputId, labelId] of [['dep', 'depName'], ['arr', 'arrName'], ['alt', 'altName']]) {
+    const code = $(inputId).value.trim().toUpperCase();
+    const airport = airportData[code];
+    const label = $(labelId);
+    label.textContent = airport ? airport.name : (code ? 'ICAO NOT FOUND' : 'OPTIONAL');
+    label.classList.toggle('valid', Boolean(airport));
   }
+  const allCodesValid = ['dep', 'arr', 'alt'].every(id => {
+    const code = $(id).value.trim().toUpperCase();
+    return !code || Boolean(airportData[code]);
+  });
+  $('airportStatus').textContent = allCodesValid ? 'ICAO VALIDATION' : 'CHECK ICAO';
+  $('airportStatus').style.color = allCodesValid ? 'var(--cyan)' : 'var(--amber)';
+}
+
+function updateCallsign() {
+  $('airline').value = $('airline').value.toUpperCase();
+  $('callsign').value = `${$('airline').value.trim()}${$('flightNumber').value.trim()}`;
 }
 
 function setAircraftOptions() {
@@ -134,6 +148,30 @@ function resolveRoutePoints(rawRoute, departure, arrival) {
   });
 }
 
+function getPreview() {
+  const departure = airportFromInput('dep');
+  const arrival = airportFromInput('arr');
+  if (!departure || !arrival || !aircraftData[$('aircraft').value]) return null;
+  const alternateCode = $('alt').value.trim().toUpperCase();
+  const aircraft = aircraftData[$('aircraft').value];
+  const taxiMinutes = Number($('taxiTime').value);
+  return generateOFP(aircraft, departure, arrival, Number($('payload').value), {
+    routePoints: resolveRoutePoints($('route').value, departure, arrival),
+    alternate: alternateCode ? airportData[alternateCode] : null,
+    extraFuelMinutes: Number($('extraFuel').value),
+    taxiMinutes: Number.isFinite(taxiMinutes) ? taxiMinutes : 15,
+    cruiseFL: chooseFlightLevel(departure, arrival)
+  });
+}
+
+function updatePreview() {
+  const payloadPct = Number($('payload').value);
+  $('payloadLabel').textContent = `${payloadPct}%`;
+  $('payloadPreview').textContent = `${payloadPct}%`;
+  const preview = getPreview();
+  $('fuelPreview').textContent = preview ? `${preview.fuelPct}%` : '—%';
+}
+
 function validateForm() {
   const departure = airportFromInput('dep');
   const arrival = airportFromInput('arr');
@@ -150,20 +188,22 @@ function validateForm() {
   if (departure && arrival && departure.code === arrival.code) errors.push('Departure and arrival must be different airports.');
   if (!/^[A-Z0-9]{2,3}$/.test(airline)) errors.push('Airline ICAO must contain 2–3 letters or numbers.');
   if (!flightNumber) errors.push('Enter a flight number.');
+  const extraFuel = Number($('extraFuel').value), taxiTime = Number($('taxiTime').value);
+  if (!Number.isFinite(extraFuel) || extraFuel < 0 || extraFuel > 120) errors.push('Extra fuel must be between 0 and 120 minutes.');
+  if (!Number.isFinite(taxiTime) || taxiTime < 0 || taxiTime > 60) errors.push('Taxi time must be between 0 and 60 minutes.');
   if (errors.length) {
     $('formError').textContent = errors.join(' ');
-    $('formError').classList.remove('hidden');
+    $('formError').classList.add('visible');
     return null;
   }
-  $('formError').classList.add('hidden');
+  $('formError').classList.remove('visible');
   return { departure, arrival, alternate, airline, flightNumber };
 }
 
-async function getWeather(icao, kind) {
+async function getWeather(icao, kind = 'metar') {
   if (!icao) return 'NOT SPECIFIED';
-  const endpoint = kind === 'taf' ? 'taf' : 'metar';
   try {
-    const response = await fetch(`https://aviationweather.gov/api/data/${endpoint}?ids=${encodeURIComponent(icao)}&format=raw`);
+    const response = await fetch(`https://aviationweather.gov/api/data/${kind}?ids=${encodeURIComponent(icao)}&format=raw`);
     if (!response.ok) throw new Error(`Weather service returned ${response.status}.`);
     const text = (await response.text()).trim();
     return text || `NO ${kind.toUpperCase()} AVAILABLE`;
@@ -173,88 +213,147 @@ async function getWeather(icao, kind) {
   }
 }
 
-function showRoute(dispatch) {
+async function fetchWeather(dispatch) {
+  if (!$('prefMetars').checked) {
+    return [dispatch.departure, dispatch.arrival, ...(dispatch.alternate ? [dispatch.alternate] : [])]
+      .map((airport, index) => ({ code: airport.code, label: ['DEPARTURE', 'ARRIVAL', 'ALTERNATE'][index], metar: 'LIVE METARS DISABLED' }));
+  }
+  const airports = [
+    { airport: dispatch.departure, label: 'DEPARTURE' },
+    { airport: dispatch.arrival, label: 'ARRIVAL' },
+    ...(dispatch.alternate ? [{ airport: dispatch.alternate, label: 'ALTERNATE' }] : [])
+  ];
+  return Promise.all(airports.map(async ({ airport, label }) => ({
+    code: airport.code,
+    label,
+    metar: await getWeather(airport.code)
+  })));
+}
+
+function greatCircleSegment(start, end, samples = 32) {
+  return Array.from({ length: samples + 1 }, (_, index) => {
+    const point = interpolatePoint(start, end, index / samples);
+    return [point.lat, point.lon];
+  });
+}
+
+function mapTag(point, alternate = false) {
+  const code = escapeHTML(point.code);
+  return L.divIcon({
+    className: '',
+    html: `<span class="map-icao-tag${alternate ? ' alternate' : ''}">${code}</span>`,
+    iconSize: [code.length * 8 + 14, 24],
+    iconAnchor: [code.length * 4 + 7, 12]
+  });
+}
+
+function renderMap(dispatch) {
   routeLayer.clearLayers();
-  const allPoints = [dispatch.departure, ...dispatch.routePoints, dispatch.arrival];
-  const latLngs = allPoints.map(point => [point.lat, point.lon]);
-  L.polyline(latLngs, { color: '#38bdf8', weight: 3, opacity: .9, dashArray: '7 7' }).addTo(routeLayer);
-  allPoints.forEach((point, index) => {
-    const color = index === 0 ? '#38bdf8' : index === allPoints.length - 1 ? '#34d399' : '#a78bfa';
-    L.circleMarker([point.lat, point.lon], { radius: index === 0 || index === allPoints.length - 1 ? 7 : 5, color, fillColor: color, fillOpacity: 1, weight: 2 })
+  alternateLayer.clearLayers();
+  waypointLayer.clearLayers();
+  const waypoints = [dispatch.departure, ...dispatch.routePoints, dispatch.arrival];
+  const routeLatLngs = [];
+  waypoints.slice(1).forEach((point, index) => {
+    const arc = greatCircleSegment(waypoints[index], point);
+    routeLatLngs.push(...(index ? arc.slice(1) : arc));
+  });
+  L.polyline(routeLatLngs, { color: '#06b6d4', weight: 9, opacity: .12 }).addTo(routeLayer);
+  L.polyline(routeLatLngs, { color: '#06b6d4', weight: 2.5, opacity: .95 }).addTo(routeLayer);
+
+  waypoints.forEach((point, index) => {
+    L.marker([point.lat, point.lon], { icon: mapTag(point) })
       .bindPopup(`<strong>${escapeHTML(point.code)}</strong><br>${escapeHTML(point.name)}`)
-      .addTo(routeLayer);
+      .addTo(waypointLayer);
   });
   if (dispatch.alternate) {
-    L.circleMarker([dispatch.alternate.lat, dispatch.alternate.lon], { radius: 6, color: '#fbbf24', fillColor: '#fbbf24', fillOpacity: 1 })
+    L.polyline(greatCircleSegment(dispatch.arrival, dispatch.alternate), { color: '#f59e0b', weight: 2, opacity: .9, dashArray: '6 7' }).addTo(alternateLayer);
+    L.marker([dispatch.alternate.lat, dispatch.alternate.lon], { icon: mapTag(dispatch.alternate, true) })
       .bindPopup(`<strong>ALTN ${escapeHTML(dispatch.alternate.code)}</strong><br>${escapeHTML(dispatch.alternate.name)}`)
-      .addTo(routeLayer);
-    L.polyline([[dispatch.arrival.lat, dispatch.arrival.lon], [dispatch.alternate.lat, dispatch.alternate.lon]], { color: '#fbbf24', weight: 2, opacity: .7, dashArray: '3 6' }).addTo(routeLayer);
+      .addTo(alternateLayer);
   }
-  const bounds = L.latLngBounds(latLngs);
+  const bounds = L.latLngBounds(routeLatLngs);
   if (dispatch.alternate) bounds.extend([dispatch.alternate.lat, dispatch.alternate.lon]);
-  map.fitBounds(bounds, { padding: [35, 35], maxZoom: 6 });
-  $('mapCaption').textContent = `${dispatch.departure.code} → ${dispatch.arrival.code}${dispatch.alternate ? ` · ALTN ${dispatch.alternate.code}` : ''} · ${dispatch.ofp.distance.toLocaleString()} NM`;
+  map.fitBounds(bounds, { padding: [55, 55], maxZoom: 6 });
   window.setTimeout(() => map.invalidateSize(), 50);
+  applyMapLayers();
+}
+
+function applyMapLayers() {
+  for (const button of document.querySelectorAll('.map-layer')) {
+    const enabled = button.getAttribute('aria-pressed') === 'true';
+    const layer = { route: routeLayer, alternate: alternateLayer, waypoints: waypointLayer }[button.dataset.layer];
+    if (enabled && !map.hasLayer(layer)) map.addLayer(layer);
+    if (!enabled && map.hasLayer(layer)) map.removeLayer(layer);
+  }
+}
+
+function formatWeightFuel(number) {
+  return `${weight(number)} ${unit()}`;
 }
 
 function renderDispatch(dispatch) {
   const { ofp, aircraft, flightId, cruiseFL } = dispatch;
-  const overLimit = ofp.overweight;
-  const statusClass = overLimit ? 'border-rose-500/30 bg-rose-500/10 text-rose-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300';
-  const statusText = overLimit ? 'CHECK WEIGHT / FUEL LIMITS' : 'WITHIN AIRFRAME LIMITS';
-  const airportLabel = point => `${escapeHTML(point.code)} · ${escapeHTML(point.name)}`;
-  const summaryMetric = (label, value, suffix = '') => `<div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><p class="text-[9px] font-bold tracking-[.12em] text-slate-500">${label}</p><p class="mt-1 text-sm font-bold text-white mono">${value}<span class="ml-1 text-[9px] font-medium text-slate-500">${suffix}</span></p></div>`;
-  const tableRow = (label, value, highlight = false) => `<div class="flex justify-between gap-3 py-1.5 ${highlight ? 'border-t border-slate-800 pt-2 font-bold text-sky-300' : 'text-slate-300'}"><span>${label}</span><span class="text-right text-white">${value}</span></div>`;
+  const statusClass = ofp.overweight ? 'brief-status over' : 'brief-status';
+  const status = ofp.overweight ? 'CHECK WEIGHT / FUEL LIMITS' : 'WITHIN AIRFRAME LIMITS';
+  const row = (label, value, total = false) => `<div class="brief-row${total ? ' total' : ''}"><span>${label}</span><strong>${value}</strong></div>`;
+  const stat = (label, value, suffix) => `<div class="brief-stat"><div class="brief-label">${label}</div><div class="brief-value">${value}<small class="ml-1 text-[8px] text-slate-500">${suffix}</small></div></div>`;
+  const routeLabel = `${dispatch.departure.code} → ${dispatch.arrival.code}${dispatch.alternate ? ` / ALTN ${dispatch.alternate.code}` : ''}`;
+  const navlog = $('prefNavlog').checked ? `
+    <section class="brief-section">
+      <div class="brief-section-title"><span>WAYPOINT NAVIGATION LOG</span><span>${dispatch.routePoints.length} ROUTE FIXES · FL${cruiseFL}</span></div>
+      <div class="brief-table-wrap scrollbar"><table class="brief-table"><thead><tr><th>WAYPOINT</th><th>ALT</th><th>LAT / LON</th><th>LEG NM</th><th>ETE</th><th>REM FUEL</th></tr></thead>
+      <tbody>${ofp.legs.map(leg => `<tr><td>${escapeHTML(leg.waypoint.code)}</td><td>FL${cruiseFL}</td><td>${leg.waypoint.lat.toFixed(3)} / ${leg.waypoint.lon.toFixed(3)}</td><td>${leg.distance}</td><td>${leg.eteMinutes} MIN</td><td>${formatWeightFuel(leg.remainingFuel)}</td></tr>`).join('')}</tbody></table></div>
+    </section>` : '';
+  const weather = dispatch.weather?.length ? dispatch.weather : [];
 
+  $('drawerStatus').textContent = `${flightId} · ${routeLabel}`;
   $('output').innerHTML = `
-    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
-      <div><p class="text-[10px] font-bold tracking-[.18em] text-sky-400">OPERATIONAL FLIGHT PLAN · AEROBRIEF</p>
-        <h2 class="mt-1 text-2xl font-extrabold tracking-tight text-white mono">${escapeHTML(flightId)}</h2>
-        <p class="mt-0.5 text-[10px] uppercase tracking-[.12em] text-slate-500">CALLSIGN ${escapeHTML(dispatch.callsign || flightId)}</p>
-        <p class="mt-1 text-xs text-slate-400">${escapeHTML(aircraft.name)} <span class="text-slate-600">/</span> ${escapeHTML(dispatch.departure.code)} → ${escapeHTML(dispatch.arrival.code)}${dispatch.alternate ? ` <span class="text-slate-600">/</span> ALTN ${escapeHTML(dispatch.alternate.code)}` : ''}</p>
-      </div><span class="rounded-lg border px-3 py-2 text-[10px] font-bold tracking-wide ${statusClass}">${statusText}</span>
+    <div class="brief-head">
+      <div><div class="brief-kicker">OPERATIONAL FLIGHT PLAN · AEROBRIEF</div><div class="brief-flight">${escapeHTML(flightId)}</div>
+        <div class="brief-route">${escapeHTML(dispatch.callsign)} · ${escapeHTML(aircraft.name)} · ${escapeHTML(routeLabel)}</div></div>
+      <span class="${statusClass}">${status}</span>
     </div>
-    <div class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-      ${summaryMetric('AIR DISTANCE', ofp.distance.toLocaleString(), 'NM')}
-      ${summaryMetric('BLOCK TIME', formatTime(ofp.hours + 0.25), 'HH:MM')}
-      ${summaryMetric('CRUISE', `FL${cruiseFL}`, 'AUTO / MANUAL')}
-      ${summaryMetric('AIRFRAME', aircraft.cruiseMach.toFixed(2), 'MACH')}
+    <div class="brief-stats">
+      ${stat('AIR DISTANCE', ofp.distance.toLocaleString(), 'NM')}
+      ${stat('BLOCK TIME', formatTime(ofp.hours + Number($('taxiTime').value || 0) / 60), 'HH:MM')}
+      ${stat('CRUISE LEVEL', `FL${cruiseFL}`, 'CRUISE')}
+      ${stat('AIRFRAME', aircraft.cruiseMach.toFixed(2), 'MACH')}
     </div>
-    <div class="mt-4 rounded-xl border border-sky-500/25 bg-gradient-to-r from-sky-950/60 to-indigo-950/40 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2"><div><p class="text-[10px] font-bold tracking-[.14em] text-sky-300">INFINITE FLIGHT QUICK-SET</p><p class="mt-1 text-[10px] text-slate-400">Set these sliders in Weight &amp; Balance before loading the flight.</p></div><span class="rounded-md border border-sky-400/20 bg-slate-950/50 px-2 py-1 text-[9px] mono text-sky-200">IF SIM SETUP</span></div>
-      <div class="mt-3 grid grid-cols-2 gap-3">
-        <div class="rounded-lg bg-slate-950/60 p-3"><p class="text-[9px] text-slate-400">FUEL SLIDER</p><p class="mt-1 text-2xl font-bold text-sky-300 mono">${ofp.fuelPct}<span class="text-sm">%</span></p><p class="text-[10px] text-slate-500 mono">${weight(ofp.block)} ${unit()} BLOCK</p></div>
-        <div class="rounded-lg bg-slate-950/60 p-3"><p class="text-[9px] text-slate-400">PAYLOAD SLIDER</p><p class="mt-1 text-2xl font-bold text-indigo-300 mono">${ofp.payloadPct}<span class="text-sm">%</span></p><p class="text-[10px] text-slate-500 mono">${weight(ofp.payload)} ${unit()} PAYLOAD</p></div>
+    <div class="quick-set">
+      <div class="quick-title">INFINITE FLIGHT · WEIGHT &amp; BALANCE TARGETS</div>
+      <div class="mt-1 text-[9px] text-slate-500">Enter these exact slider percentages in the aircraft setup before departure.</div>
+      <div class="quick-grid">
+        <div class="quick-metric"><div class="brief-label">FUEL SLIDER</div><div class="quick-num">${ofp.fuelPct}%</div><div class="brief-label">${formatWeightFuel(ofp.block)} BLOCK FUEL</div></div>
+        <div class="quick-metric"><div class="brief-label">PAYLOAD SLIDER</div><div class="quick-num">${ofp.payloadPct}%</div><div class="brief-label">${formatWeightFuel(ofp.payload)} PAYLOAD</div></div>
       </div>
     </div>
-    <div class="mt-5 grid gap-4 lg:grid-cols-2">
-      <div class="rounded-xl border border-slate-800 bg-slate-950/65 p-4">
-        <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-bold tracking-[.14em] text-slate-400">FUEL PLAN</h3><span class="text-[9px] mono text-slate-500">${unit()}</span></div>
-        ${tableRow('TRIP', weight(ofp.trip))}${tableRow('CONT 5%', weight(ofp.contingency))}${tableRow('ALTN', weight(ofp.alternateFuel))}${tableRow('FINRES 45 MIN', weight(ofp.finalReserve))}${tableRow('TAXI', weight(ofp.taxi))}${tableRow('EXTRA', weight(ofp.extra))}${tableRow('BLOCK FUEL', weight(ofp.block), true)}
+    <div class="brief-columns">
+      <div class="brief-panel"><div class="brief-panel-title">FUEL PLAN · ${unit()}</div>
+        ${row('TRIP', weight(ofp.trip))}${row('CONT 5%', weight(ofp.contingency))}${row('ALTN', weight(ofp.alternateFuel))}${row('FINRES 45 MIN', weight(ofp.finalReserve))}${row('TAXI', weight(ofp.taxi))}${row('EXTRA', weight(ofp.extra))}${row('BLOCK FUEL', weight(ofp.block), true)}
       </div>
-      <div class="rounded-xl border border-slate-800 bg-slate-950/65 p-4">
-        <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-bold tracking-[.14em] text-slate-400">WEIGHT SUMMARY</h3><span class="text-[9px] mono text-slate-500">${unit()}</span></div>
-        ${tableRow('OEW', weight(aircraft.oew))}${tableRow('PAYLOAD', weight(ofp.payload))}${tableRow('ZFW', weight(ofp.zeroFuelWeight))}${tableRow('TOW', weight(ofp.takeoffWeight))}${tableRow('LAW', weight(ofp.landingWeight))}${tableRow('MTOW / MLW', `${weight(aircraft.mtow)} / ${weight(aircraft.mlw)}`)}
+      <div class="brief-panel"><div class="brief-panel-title">WEIGHT SUMMARY · ${unit()}</div>
+        ${row('OEW', weight(aircraft.oew))}${row('PAYLOAD', weight(ofp.payload))}${row('ZFW', weight(ofp.zeroFuelWeight))}${row('TOW', weight(ofp.takeoffWeight))}${row('LAW', weight(ofp.landingWeight))}${row('MTOW / MLW', `${weight(aircraft.mtow)} / ${weight(aircraft.mlw)}`, true)}
       </div>
     </div>
-    <div class="mt-5">
-      <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-bold tracking-[.14em] text-slate-400">NAVIGATION LOG</h3><span class="text-[9px] mono text-slate-500">${dispatch.routePoints.length} ROUTE FIXES · FL${cruiseFL}</span></div>
-      <div class="scrollbar overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full min-w-[700px] text-left text-[10px] mono">
-          <thead class="bg-slate-950 text-[9px] text-slate-500"><tr><th class="px-3 py-2.5">WAYPOINT</th><th class="px-3 py-2.5">ALT</th><th class="px-3 py-2.5">LAT / LON</th><th class="px-3 py-2.5">LEG NM</th><th class="px-3 py-2.5">ETE</th><th class="px-3 py-2.5">REM FUEL</th></tr></thead>
-          <tbody>${ofp.legs.map(leg => `<tr class="border-t border-slate-800/80 text-slate-300"><td class="px-3 py-2.5 font-bold text-sky-300">${escapeHTML(leg.waypoint.code)}</td><td class="px-3 py-2.5">FL${cruiseFL}</td><td class="px-3 py-2.5">${leg.waypoint.lat.toFixed(3)} / ${leg.waypoint.lon.toFixed(3)}</td><td class="px-3 py-2.5">${leg.distance}</td><td class="px-3 py-2.5">${leg.eteMinutes} MIN</td><td class="px-3 py-2.5">${weight(leg.remainingFuel)} ${unit()}</td></tr>`).join('')}</tbody>
-        </table>
-      </div>
-    </div>
-    <div class="mt-5 rounded-xl border border-slate-800 bg-slate-950/65 p-4">
-      <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 class="text-[10px] font-bold tracking-[.14em] text-slate-400">LIVE AVIATION WEATHER</h3><span class="text-[9px] text-slate-500">AVIATIONWEATHER.GOV</span></div>
-      <div class="grid gap-3 xl:grid-cols-3">${dispatch.weather.map(item => `<div class="min-w-0"><p class="mb-1 text-[10px] font-bold text-sky-300 mono">${escapeHTML(item.code)} · ${escapeHTML(item.label)}</p><p class="text-[10px] leading-relaxed text-slate-300 mono break-words">${escapeHTML(item.metar)}</p><p class="mt-1 text-[10px] leading-relaxed text-slate-500 mono break-words">${escapeHTML(item.taf)}</p></div>`).join('')}</div>
-    </div>
-    <p class="mt-4 text-[9px] leading-relaxed text-slate-600">Planning estimates are not certified dispatch data. Confirm aircraft limits, weather, route and fuel in Infinite Flight before departure.</p>`;
+    <div class="brief-section-title mt-3"><span>DISPATCH FLAGS</span><span>${$('prefEtops').checked ? 'ETOPS REQUESTED' : 'STANDARD'} · ${$('prefStepClimbs').checked ? 'STEP CLIMBS ON' : 'STEP CLIMBS OFF'}</span></div>
+    ${navlog}
+    <section class="brief-section">
+      <div class="brief-section-title"><span>LIVE DEPARTURE / ARRIVAL / ALTERNATE METARS</span><span>${$('prefMetars').checked ? 'AVIATIONWEATHER.GOV' : 'DISABLED'}</span></div>
+      <div class="weather-grid">${weather.map(item => `<div class="weather-card"><div class="weather-title">${escapeHTML(item.code)} · ${escapeHTML(item.label)}</div><div class="weather-text">${escapeHTML(item.metar)}</div></div>`).join('')}</div>
+    </section>
+    <p class="brief-disclaimer">Dispatch figures are representative planning estimates, not certified performance data. Verify aircraft limits, fuel and weather before flight.</p>`;
 }
 
-async function dispatchFlight(event) {
-  event.preventDefault();
+function openDrawer(open = true) {
+  $('ofpDrawer').classList.toggle('open', open);
+  $('drawerBackdrop').classList.toggle('open', open);
+  $('ofpDrawer').setAttribute('aria-expanded', String(open));
+  $('drawerToggle').textContent = open ? '⌄' : '⌃';
+  if (open) window.setTimeout(() => map.invalidateSize(), 320);
+}
+
+async function generateDispatch(event) {
+  event?.preventDefault();
   const input = validateForm();
   if (!input) return;
   const aircraft = aircraftData[$('aircraft').value];
@@ -264,32 +363,27 @@ async function dispatchFlight(event) {
     routePoints,
     alternate: input.alternate,
     extraFuelMinutes: Number($('extraFuel').value),
+    taxiMinutes: Number($('taxiTime').value),
     cruiseFL
   });
   const flightId = `${input.airline}${input.flightNumber}`;
-  const airports = [
-    { code: input.departure.code, label: 'DEPARTURE' },
-    { code: input.arrival.code, label: 'ARRIVAL' },
-    ...(input.alternate ? [{ code: input.alternate.code, label: 'ALTERNATE' }] : [])
-  ];
-  $('dispatchBtn').disabled = true;
-  $('dispatchBtn').textContent = 'BUILDING BRIEFING…';
-  $('output').innerHTML = '<div class="py-12 text-center text-sm text-sky-300 mono">CALCULATING ROUTE · FETCHING METAR / TAF…</div>';
+  const button = $('generateTopBtn');
+  button.disabled = true;
+  button.textContent = 'BUILDING OFP…';
   try {
-    const weather = await Promise.all(airports.map(async airport => {
-      const [metar, taf] = await Promise.all([getWeather(airport.code, 'metar'), getWeather(airport.code, 'taf')]);
-      return { ...airport, metar, taf };
-    }));
+    const shell = { ...input, callsign: $('callsign').value, aircraft, routePoints, cruiseFL, ofp, flightId };
+    const weather = await fetchWeather(shell);
     lastDispatch = {
-      ...input, callsign: $('callsign').value.trim().toUpperCase(), aircraft, routePoints, cruiseFL, ofp, flightId, weather,
+      ...shell, weather,
       fpl: buildFPL(input.departure, routePoints, input.arrival, input.alternate)
     };
-    showRoute(lastDispatch);
+    renderMap(lastDispatch);
     renderDispatch(lastDispatch);
-    $('downloadBtn').classList.remove('hidden');
+    $('downloadBtn').disabled = false;
+    openDrawer(true);
   } finally {
-    $('dispatchBtn').disabled = false;
-    $('dispatchBtn').innerHTML = 'GENERATE OFP <span aria-hidden="true">→</span>';
+    button.disabled = false;
+    button.textContent = 'GENERATE OFP';
   }
 }
 
@@ -304,14 +398,58 @@ function downloadFPL() {
   URL.revokeObjectURL(url);
 }
 
-function updateUnitToggle() {
-  usePounds = !usePounds;
-  $('unitToggle').setAttribute('aria-checked', String(usePounds));
-  $('unitKnob').classList.toggle('translate-x-4', usePounds);
-  $('kgLabel').className = usePounds ? 'text-slate-500' : 'font-bold text-sky-300';
-  $('lbLabel').className = usePounds ? 'font-bold text-sky-300' : 'text-slate-500';
+async function toggleLiveWeather() {
+  if (!lastDispatch) return;
+  lastDispatch.weather = await fetchWeather(lastDispatch);
+  renderDispatch(lastDispatch);
+}
+
+function resetDispatch() {
+  $('dispatchForm').reset();
+  $('airline').value = 'ET';
+  $('flightNumber').value = '700';
+  $('callsign').value = 'ET700';
+  $('dep').value = 'HAAB';
+  $('arr').value = 'EGLL';
+  $('alt').value = 'EGCC';
+  $('aircraft').value = 'A320';
+  $('payload').value = '80';
+  $('extraFuel').value = '20';
+  $('taxiTime').value = '15';
+  $('unitSelect').value = 'kg';
+  $('flightLevel').value = 'auto';
+  $('prefNavlog').checked = true;
+  $('prefEtops').checked = false;
+  $('prefStepClimbs').checked = false;
+  $('prefMetars').checked = true;
+  updateCallsign();
   updateAircraftSpecs();
-  if (lastDispatch) renderDispatch(lastDispatch);
+  updateAirportNames();
+  updatePreview();
+  $('formError').classList.remove('visible');
+  $('downloadBtn').disabled = true;
+  $('drawerStatus').textContent = 'AWAITING DISPATCH';
+  $('output').innerHTML = '<div class="briefing-empty"><strong>Dispatch briefing not generated</strong><span>Generate an OFP to populate performance, fuel, navigation and weather data.</span></div>';
+  lastDispatch = null;
+  routeLayer.clearLayers();
+  alternateLayer.clearLayers();
+  waypointLayer.clearLayers();
+  map.setView([35, -20], 2);
+  openDrawer(false);
+}
+
+function toggleTheme() {
+  const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = nextTheme;
+  $('themeIcon').textContent = nextTheme === 'dark' ? '☼' : '☾';
+  $('themeToggle').setAttribute('aria-label', `Switch to ${nextTheme === 'dark' ? 'light' : 'dark'} theme`);
+  setMapTiles();
+  if (lastDispatch) renderMap(lastDispatch);
+}
+
+function updateZuluClock() {
+  const now = new Date();
+  $('zuluClock').textContent = `${now.toISOString().slice(11, 19)}Z`;
 }
 
 async function init() {
@@ -324,19 +462,59 @@ async function init() {
   if (!aircraftResponse.ok) throw new Error('The bundled aircraft data could not be loaded.');
   aircraftData = await aircraftResponse.json();
   setAircraftOptions();
-  $('aircraft').addEventListener('change', updateAircraftSpecs);
-  ['dep', 'arr', 'alt'].forEach(id => $(id).addEventListener('input', updateAirportStatus));
-  $('payload').addEventListener('input', () => { $('payloadLabel').textContent = `${$('payload').value}%`; });
-  $('extraFuel').addEventListener('input', () => { $('extraFuelLabel').textContent = `${$('extraFuel').value} MIN`; });
-  $('dispatchForm').addEventListener('submit', dispatchFlight);
+  $('airline').addEventListener('input', updateCallsign);
+  $('flightNumber').addEventListener('input', updateCallsign);
+  ['dep', 'arr', 'alt', 'route'].forEach(id => $(id).addEventListener('input', () => {
+    updateAirportNames();
+    updatePreview();
+  }));
+  ['payload', 'extraFuel', 'taxiTime', 'flightLevel', 'aircraft'].forEach(id => {
+    $(id).addEventListener('input', () => {
+      updateAircraftSpecs();
+      updatePreview();
+    });
+    $(id).addEventListener('change', () => {
+      updateAircraftSpecs();
+      updatePreview();
+    });
+  });
+  $('unitSelect').addEventListener('change', () => {
+    usePounds = $('unitSelect').value === 'lb';
+    updateAircraftSpecs();
+    updatePreview();
+    if (lastDispatch) renderDispatch(lastDispatch);
+  });
+  $('prefNavlog').addEventListener('change', () => { if (lastDispatch) renderDispatch(lastDispatch); });
+  $('prefEtops').addEventListener('change', () => { if (lastDispatch) renderDispatch(lastDispatch); });
+  $('prefStepClimbs').addEventListener('change', () => { if (lastDispatch) renderDispatch(lastDispatch); });
+  $('prefMetars').addEventListener('change', toggleLiveWeather);
+  $('dispatchForm').addEventListener('submit', generateDispatch);
+  $('generateTopBtn').addEventListener('click', generateDispatch);
   $('downloadBtn').addEventListener('click', downloadFPL);
-  $('unitToggle').addEventListener('click', updateUnitToggle);
+  $('ofpSheetBtn').addEventListener('click', () => openDrawer(true));
+  $('resetBtn').addEventListener('click', resetDispatch);
+  $('drawerHead').addEventListener('click', () => openDrawer(!$('ofpDrawer').classList.contains('open')));
+  $('drawerToggle').addEventListener('click', event => {
+    event.stopPropagation();
+    openDrawer(!$('ofpDrawer').classList.contains('open'));
+  });
+  $('drawerBackdrop').addEventListener('click', () => openDrawer(false));
+  $('themeToggle').addEventListener('click', toggleTheme);
+  document.querySelectorAll('.map-layer').forEach(button => button.addEventListener('click', () => {
+    const enabled = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(enabled));
+    applyMapLayers();
+  }));
+  updateZuluClock();
+  window.setInterval(updateZuluClock, 1000);
   await loadAirportData();
-  updateAirportStatus();
+  updateAirportNames();
+  updateCallsign();
+  updatePreview();
 }
 
 init().catch(error => {
   console.error('AeroBrief could not start.', error);
   $('formError').textContent = `AeroBrief could not start: ${error.message}`;
-  $('formError').classList.remove('hidden');
+  $('formError').classList.add('visible');
 });
